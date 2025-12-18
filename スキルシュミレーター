@@ -1,0 +1,230 @@
+mhwilds-sim/
+├─ public/
+│  └─ data/
+│     ├─ skills.json
+│     ├─ armors.json
+│     ├─ armor_master.json
+│     ├─ decos.json
+│     └─ talismans.json
+├─ src/
+│  ├─ logic/searchEngine.js
+│  ├─ components/SkillSelector.jsx
+│  ├─ components/ResultList.jsx
+│  ├─ App.jsx
+│  └─ main.jsx
+├─ vite.config.js
+└─ package.json
+
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig({
+  plugins: [react()],
+  base: "/mhwilds-sim/"
+});
+
+{
+  "homepage": "https://<USER>.github.io/mhwilds-sim",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "deploy": "npm run build && gh-pages -d dist"
+  }
+}
+
+export function searchBuilds({
+  target,
+  skills,
+  armors,
+  decos,
+  talismans,
+  limit = 20
+}) {
+  const results = [];
+  const parts = ["head", "body", "arms", "waist", "legs"];
+
+  function dfs(i, equip, skillSum, slots) {
+    if (results.length >= limit) return;
+
+    // 枝刈り
+    for (const k in target) {
+      if ((skillSum[k] || 0) + slots.total < target[k]) return;
+    }
+
+    if (i === parts.length) {
+      for (const t of talismans) {
+        const s2 = add(skillSum, t.skills, skills);
+        if (canFill(s2, slots, target, decos)) {
+          results.push({ equip: [...equip], talisman: t });
+          if (results.length >= limit) return;
+        }
+      }
+      return;
+    }
+
+    for (const a of armors[parts[i]]) {
+      dfs(
+        i + 1,
+        [...equip, a.id],
+        add(skillSum, a.skills, skills),
+        addSlots(slots, a.slots)
+      );
+    }
+  }
+
+  dfs(0, [], {}, { list: [], total: 0 });
+  return results;
+}
+
+function add(base, add, skills) {
+  const r = { ...base };
+  for (const k in add) {
+    r[k] = Math.min(
+      (r[k] || 0) + add[k],
+      skills[k]?.maxLevel ?? 99
+    );
+  }
+  return r;
+}
+
+function addSlots(s, arr) {
+  const list = [...s.list, ...arr];
+  return { list, total: list.reduce((a, b) => a + b, 0) };
+}
+
+function canFill(sum, slots, target, decos) {
+  let free = slots.total;
+  for (const k in target) {
+    const need = Math.max(0, target[k] - (sum[k] || 0));
+    free -= need * (decos[k]?.size ?? 99);
+  }
+  return free >= 0;
+}
+
+export default function SkillSelector({ skills, value, onChange }) {
+  return (
+    <div>
+      <h2>スキル指定</h2>
+      {Object.entries(skills).map(([id, s]) => (
+        <div key={id}>
+          <label>
+            <input
+              type="checkbox"
+              checked={value[id] > 0}
+              onChange={e =>
+                onChange({
+                  ...value,
+                  [id]: e.target.checked ? 1 : 0
+                })
+              }
+            />
+            {s.name}
+          </label>
+          <input
+            type="number"
+            min={0}
+            max={s.maxLevel}
+            value={value[id] || 0}
+            disabled={!value[id]}
+            onChange={e =>
+              onChange({ ...value, [id]: Number(e.target.value) })
+            }
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function ResultList({ results, armorMaster }) {
+  if (!results.length) return <p>該当なし</p>;
+
+  return (
+    <div>
+      <h2>検索結果</h2>
+      {results.map((r, i) => (
+        <div key={i}>
+          {r.equip.map(id => armorMaster[id].name).join(" / ")}
+          {" ＋ "}
+          {r.talisman.name}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+import { useEffect, useState } from "react";
+import SkillSelector from "./components/SkillSelector";
+import ResultList from "./components/ResultList";
+import { searchBuilds } from "./logic/searchEngine";
+
+export default function App() {
+  const [data, setData] = useState(null);
+  const [target, setTarget] = useState({});
+  const [results, setResults] = useState([]);
+
+  useEffect(() => {
+    Promise.all([
+      fetch("/data/skills.json").then(r => r.json()),
+      fetch("/data/armors.json").then(r => r.json()),
+      fetch("/data/armor_master.json").then(r => r.json()),
+      fetch("/data/decos.json").then(r => r.json()),
+      fetch("/data/talismans.json").then(r => r.json())
+    ]).then(([skills, armors, armorMaster, decos, talismans]) => {
+      setData({ skills, armors, armorMaster, decos, talismans });
+    });
+  }, []);
+
+  if (!data) return <p>Loading...</p>;
+
+  const onSearch = () => {
+    setResults(
+      searchBuilds({
+        target,
+        ...data
+      })
+    );
+  };
+
+  return (
+    <>
+      <SkillSelector
+        skills={data.skills}
+        value={target}
+        onChange={setTarget}
+      />
+      <button onClick={onSearch}>検索</button>
+      <ResultList
+        results={results}
+        armorMaster={data.armorMaster}
+      />
+    </>
+  );
+}
+
+import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+
+ReactDOM.createRoot(document.getElementById("root")).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+
+{
+  "attack": { "name": "攻撃", "maxLevel": 7 },
+  "critical_boost": { "name": "超会心", "maxLevel": 5 },
+  "weakness_exploit": { "name": "弱点特効", "maxLevel": 3 }
+}
+
+{
+  "attack": { "size": 1 },
+  "critical_boost": { "size": 2 },
+  "weakness_exploit": { "size": 2 }
+}
+
+[
+  { "id": "t1", "name": "攻撃の護石", "skills": { "attack": 2 } }
+]
+
